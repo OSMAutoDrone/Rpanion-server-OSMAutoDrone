@@ -39,6 +39,7 @@ const crypto = require('crypto');
 // set up rate limiter: maximum of fifty requests per minute
 const RateLimit = require('express-rate-limit')
 const pppConnection = require('./pppConnection.js')
+const ImageQualityManager = require('./imageQuality.js')
 const limiter = RateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
   max: 50
@@ -78,6 +79,7 @@ const logConversion = new logConversionManager(settings)
 const adhocManager = new Adhoc(settings)
 const userMgmt = new userLogin()
 const pppConnectionManager = new pppConnection(settings)
+const imageQuality = new ImageQualityManager(MEDIA_ROOT)
 
 // Graceful shutdown implementation
 let isShuttingDown = false
@@ -916,6 +918,26 @@ app.get('/api/logfiles', authenticateToken, (req, res) => {
   logManager.getLogs((err, tlogs, binlogs, kmzlogs, media) => {
     res.setHeader('Content-Type', 'application/json')
     res.send(JSON.stringify({ TlogFiles: tlogs, BinlogFiles: binlogs, KMZlogFiles: kmzlogs, MediaFiles: media, url: req.protocol + '://' + req.headers.host }))
+  })
+})
+
+// Image Quality page: find images in a folder of the media directory
+app.get('/api/imagequality/folders', authenticateToken, (req, res) => {
+  res.json({ mediaRoot: MEDIA_ROOT, folders: imageQuality.listFolders() })
+})
+
+app.get('/api/imagequality/images', authenticateToken, [
+  check('folder').optional().isString().isLength({ max: 255 })
+], (req, res) => {
+  const errors = validationResult(req)
+  if (!errors.isEmpty()) {
+    return res.status(422).json({ error: 'Invalid folder name' })
+  }
+  imageQuality.listImages(req.query.folder || '', (err, result) => {
+    if (err) {
+      return res.status(400).json({ error: err.message })
+    }
+    res.json(result)
   })
 })
 

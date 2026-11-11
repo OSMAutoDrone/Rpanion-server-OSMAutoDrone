@@ -13,6 +13,7 @@ import NTRIPPage from './ntripcontroller.jsx'
 import AdhocConfig from './adhocwifi.jsx'
 import CloudConfig from './cloud.jsx'
 import UserManagement from './userManagement.jsx'
+import ImageQualityPage from './imageQuality.jsx'
 import PPPConnection from '../server/pppConnection.js'
 
 describe('#apptest()', function () {
@@ -90,6 +91,13 @@ describe('#apptest()', function () {
     const div = document.createElement('div')
     const root = createRoot(div)
     root.render(<PPPConnection />)
+    root.unmount()
+  })
+
+  test('image quality page renders without crashing', function () {
+    const div = document.createElement('div')
+    const root = createRoot(div)
+    root.render(<ImageQualityPage />)
     root.unmount()
   })
 })
