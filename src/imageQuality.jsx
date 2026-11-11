@@ -208,6 +208,17 @@ class ImageQualityPage extends basePage {
     )
   }
 
+  // estimated time remaining, from the average time per image so far
+  renderEta (a) {
+    if (!a.startedAt || !a.done || a.done >= a.total) {
+      return null
+    }
+    const elapsed = (Date.now() - new Date(a.startedAt).getTime()) / 1000
+    const remaining = Math.max(0, Math.round(elapsed / a.done * (a.total - a.done)))
+    const text = remaining >= 60 ? `${Math.floor(remaining / 60)} min ${remaining % 60} s` : `${remaining} s`
+    return ` - about ${text} remaining`
+  }
+
   renderAnalysis () {
     const a = this.state.analysis
     if (!a.running && !a.finishedAt) {
@@ -219,7 +230,12 @@ class ImageQualityPage extends basePage {
       return (
         <div>
           <h3>Analysing <code>{folderLabel}</code></h3>
-          <ProgressBar now={pct} label={`${a.done} / ${a.total}`} />
+          <ProgressBar striped animated variant="info" now={a.total ? pct : 100}
+            label={a.total ? `${pct}%` : 'Starting...'} style={{ height: '28px', fontSize: '1rem' }} />
+          <p style={{ marginTop: '5px' }}>
+            {a.done} / {a.total} images{this.renderEta(a)}
+            {a.currentFile && <><br /><small className="text-muted">Checking {a.currentFile}</small></>}
+          </p>
         </div>
       )
     }

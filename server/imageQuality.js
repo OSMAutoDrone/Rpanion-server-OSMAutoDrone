@@ -23,7 +23,7 @@ class ImageQualityManager {
   }
 
   idleStatus () {
-    return { running: false, folder: null, done: 0, total: 0, error: null, finishedAt: null }
+    return { running: false, folder: null, done: 0, total: 0, currentFile: null, error: null, startedAt: null, finishedAt: null }
   }
 
   // Folder name (relative to the media dir) -> absolute path, or null if invalid
@@ -154,7 +154,7 @@ class ImageQualityManager {
     if (options.requireGps) args.push('--require-gps')
 
     const rel = path.relative(this.mediaRoot, absFolder)
-    this.status = { ...this.idleStatus(), running: true, folder: rel }
+    this.status = { ...this.idleStatus(), running: true, folder: rel, startedAt: new Date().toISOString() }
     this.results = []
 
     const proc = spawn(logpaths.getPythonPath(), args)
@@ -180,6 +180,7 @@ class ImageQualityManager {
       if (buffer.trim()) this.handleLine(buffer.trim(), rel)
       this.proc = null
       this.status.running = false
+      this.status.currentFile = null
       this.status.finishedAt = new Date().toISOString()
       if (signal) {
         this.status.error = 'Analysis cancelled'
@@ -206,6 +207,7 @@ class ImageQualityManager {
     if (msg.type === 'progress') {
       this.status.done = msg.done
       this.status.total = msg.total
+      this.status.currentFile = msg.file || null
       this.notify()
     } else if (msg.type === 'image') {
       this.results.push({

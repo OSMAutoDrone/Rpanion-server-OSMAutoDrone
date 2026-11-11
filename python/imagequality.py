@@ -8,7 +8,7 @@ Usage: imagequality.py FOLDER [--min-sharpness-pct 50] [--dark-mean 40]
 
 Output contract (newline-delimited JSON on stdout) - any replacement
 analysis script only has to print these lines:
-  {"type": "progress", "done": 3, "total": 120}
+  {"type": "progress", "done": 3, "total": 120, "file": "RPN...jpg"}   (file optional)
   {"type": "image", "file": "RPN...jpg", "ok": false, "reasons": ["Blurry: ..."], "metrics": {...}}
   {"type": "done"}
   {"type": "error", "message": "..."}          (fatal error)
@@ -98,13 +98,14 @@ def main():
                    if f.lower().endswith(IMAGE_EXTENSIONS) and not f.startswith('.')
                    and os.path.isfile(os.path.join(args.folder, f)))
     total = len(files)
+    emit({"type": "progress", "done": 0, "total": total})
     results = []
     for i, f in enumerate(files):
         try:
             results.append((f, measure(os.path.join(args.folder, f)), None))
         except Exception as e:  # corrupt / truncated image
             results.append((f, None, str(e) or e.__class__.__name__))
-        emit({"type": "progress", "done": i + 1, "total": total})
+        emit({"type": "progress", "done": i + 1, "total": total, "file": f})
 
     sharp = sorted(m["sharpness"] for _, m, _ in results if m)
     median_sharp = sharp[len(sharp) // 2] if sharp else None
