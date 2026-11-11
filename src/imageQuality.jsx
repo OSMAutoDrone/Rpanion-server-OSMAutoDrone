@@ -1,23 +1,49 @@
 import Button from 'react-bootstrap/Button';
 import Form from 'react-bootstrap/Form';
 import Table from 'react-bootstrap/Table';
+import ProgressBar from 'react-bootstrap/ProgressBar';
+import Accordion from 'react-bootstrap/Accordion';
 import React from 'react'
 
 import basePage from './basePage.jsx';
 
 import './css/styles.css';
 
+const DEFAULT_SETTINGS = {
+  minSharpnessPct: 50,
+  darkMean: 40,
+  brightMean: 215,
+  clipPct: 5,
+  requireGps: true
+}
+
 class ImageQualityPage extends basePage {
-  constructor (props) {
-    super(props)
+  constructor (props, useSocketIO = true) {
+    super(props, useSocketIO)
     this.state = {
       ...this.state,
       mediaRoot: '',
       folders: [],      // suggestions: folders in the media dir that contain images
       folderName: '',   // what the user typed
       checkedFolder: null,
-      images: null      // null = not checked yet, [] = checked, no images
+      images: null,     // null = not checked yet, [] = checked, no images
+      settings: { ...DEFAULT_SETTINGS },
+      analysis: { running: false, folder: null, done: 0, total: 0, error: null, finishedAt: null },
+      results: []
     }
+
+    // live progress of the analysis
+    this.socket.on('ImageQualityStatus', function (status) {
+      if (status.running) {
+        this.setState({ analysis: status })
+      } else {
+        // finished/cancelled: get the full result list from the server
+        this.fetchResults()
+      }
+    }.bind(this))
+    this.socket.on('reconnect', function () {
+      this.fetchResults()
+    }.bind(this))
   }
 
   componentDidMount () {
@@ -25,6 +51,19 @@ class ImageQualityPage extends basePage {
       .then(response => response.json())
       .then(data => { this.setState({ mediaRoot: data.mediaRoot || '', folders: data.folders || [] }); this.loadDone() })
       .catch(() => this.loadDone())
+    // show the last analysis (or one still running) when coming back to the page
+    this.fetchResults()
+  }
+
+  fetchResults = () => {
+    fetch('/api/imagequality/results', { headers: { Authorization: `Bearer ${this.state.token}` } })
+      .then(response => response.json())
+      .then(data => {
+        if (data.status) {
+          this.setState({ analysis: data.status, results: data.results || [] })
+        }
+      })
+      .catch(() => {})
   }
 
   renderTitle () {
@@ -32,7 +71,13 @@ class ImageQualityPage extends basePage {
   }
 
   handleFolderChange = (event) => {
-    this.setState({ folderName: event.target.value })
+    // a different folder invalidates the current image list
+    this.setState({ folderName: event.target.value, images: null, checkedFolder: null })
+  }
+
+  handleSettingChange = (event) => {
+    const { name, type, checked, value } = event.target
+    this.setState({ settings: { ...this.state.settings, [name]: type === 'checkbox' ? checked : value } })
   }
 
   handleCheckFolder = (event) => {
@@ -55,6 +100,41 @@ class ImageQualityPage extends basePage {
       })
   }
 
+  handleAnalyse = () => {
+    const s = this.state.settings
+    fetch('/api/imagequality/analyse', {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.state.token}`
+      },
+      body: JSON.stringify({
+        folder: this.state.checkedFolder || '',
+        minSharpnessPct: Number(s.minSharpnessPct),
+        darkMean: Number(s.darkMean),
+        brightMean: Number(s.brightMean),
+        clipPct: Number(s.clipPct),
+        requireGps: s.requireGps
+      })
+    })
+      .then(async response => {
+        const data = await response.json()
+        if (!response.ok) {
+          this.setState({ error: data.error || 'Could not start the analysis' })
+          return
+        }
+        // re-read the server state rather than trusting this response, in case
+        // a short analysis already finished before it arrived
+        this.fetchResults()
+      })
+      .catch(error => this.setState({ error: 'Error starting the analysis: ' + error }))
+  }
+
+  handleCancel = () => {
+    fetch('/api/imagequality/cancel', { method: 'POST', headers: { Authorization: `Bearer ${this.state.token}` } })
+  }
+
   renderImageRows () {
     return this.state.images.map((img) => (
       <tr key={img.name}>
@@ -65,7 +145,7 @@ class ImageQualityPage extends basePage {
     ))
   }
 
-  renderResults () {
+  renderFoundImages () {
     if (this.state.images === null) {
       return null
     }
@@ -76,29 +156,118 @@ class ImageQualityPage extends basePage {
     return (
       <div>
         <p>Found <b>{this.state.images.length}</b> image(s) in <code>{folderLabel}</code>.</p>
-        <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-          <Table striped bordered hover size="sm">
-            <thead>
-              <tr><th>File Name</th><th>Size</th><th>Modified</th></tr>
-            </thead>
-            <tbody>
-              {this.renderImageRows()}
-            </tbody>
-          </Table>
+        <Accordion>
+          <Accordion.Item eventKey="0">
+            <Accordion.Header>Image list</Accordion.Header>
+            <Accordion.Body>
+              <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                <Table striped bordered hover size="sm">
+                  <thead>
+                    <tr><th>File Name</th><th>Size</th><th>Modified</th></tr>
+                  </thead>
+                  <tbody>
+                    {this.renderImageRows()}
+                  </tbody>
+                </Table>
+              </div>
+            </Accordion.Body>
+          </Accordion.Item>
+          <Accordion.Item eventKey="1">
+            <Accordion.Header>Quality level</Accordion.Header>
+            <Accordion.Body>
+              {this.renderSettingInput('minSharpnessPct', 'Min. sharpness (% of folder median)', 0, 100)}
+              {this.renderSettingInput('darkMean', 'Min. mean brightness (0-255)', 0, 255)}
+              {this.renderSettingInput('brightMean', 'Max. mean brightness (0-255)', 0, 255)}
+              {this.renderSettingInput('clipPct', 'Max. clipped black/white pixels (%)', 0, 100)}
+              <div className="form-group row" style={{ marginBottom: '5px' }}>
+                <label className="col-sm-7 col-form-label">Require GPS position in EXIF</label>
+                <div className="col-sm-5" style={{ paddingTop: '7px' }}>
+                  <Form.Check type="checkbox" name="requireGps" checked={this.state.settings.requireGps} onChange={this.handleSettingChange} />
+                </div>
+              </div>
+            </Accordion.Body>
+          </Accordion.Item>
+        </Accordion>
+        <div style={{ marginTop: '10px', marginBottom: '10px' }}>
+          <Button onClick={this.handleAnalyse} disabled={this.state.analysis.running}>Analyse</Button>{' '}
+          {this.state.analysis.running && <Button variant="secondary" onClick={this.handleCancel}>Cancel</Button>}
         </div>
+      </div>
+    )
+  }
+
+  renderSettingInput (name, label, min, max) {
+    return (
+      <div className="form-group row" style={{ marginBottom: '5px' }}>
+        <label className="col-sm-7 col-form-label">{label}</label>
+        <div className="col-sm-5">
+          <Form.Control type="number" name={name} min={min} max={max} step="any"
+            value={this.state.settings[name]} onChange={this.handleSettingChange} />
+        </div>
+      </div>
+    )
+  }
+
+  renderAnalysis () {
+    const a = this.state.analysis
+    if (!a.running && !a.finishedAt) {
+      return null
+    }
+    const folderLabel = a.folder ? a.folder : '(media folder root)'
+    if (a.running) {
+      const pct = a.total ? Math.round(100 * a.done / a.total) : 0
+      return (
+        <div>
+          <h3>Analysing <code>{folderLabel}</code></h3>
+          <ProgressBar now={pct} label={`${a.done} / ${a.total}`} />
+        </div>
+      )
+    }
+
+    const failed = this.state.results.filter(r => !r.ok)
+    return (
+      <div>
+        <h3>Results for <code>{folderLabel}</code></h3>
+        {a.error && <p className="text-danger">{a.error}</p>}
+        <p>
+          {this.state.results.length} image(s) analysed: <b className="text-success">{this.state.results.length - failed.length} OK</b>,{' '}
+          <b className={failed.length ? 'text-danger' : ''}>{failed.length} below the quality level</b>
+          {' '}({new Date(a.finishedAt).toLocaleString()})
+        </p>
+        {failed.length > 0 && (
+          <div style={{ maxHeight: '500px', overflowY: 'auto' }}>
+            <Table striped bordered hover size="sm">
+              <thead>
+                <tr><th>File Name</th><th>Reason(s)</th></tr>
+              </thead>
+              <tbody>
+                {failed.map(r => (
+                  <tr key={r.file}>
+                    <td><a href={r.url} target="_blank" rel="noreferrer">{r.file}</a></td>
+                    <td>
+                      <ul style={{ marginBottom: 0, paddingLeft: '1.2em' }}>
+                        {r.reasons.map((reason, i) => <li key={i}>{reason}</li>)}
+                      </ul>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        )}
       </div>
     )
   }
 
   renderContent () {
     return (
-      <div style={{ width: 600 }}>
-        <p><i>Check the images in a folder of the media directory</i></p>
+      <div style={{ width: 700 }}>
+        <p><i>Check the quality of the images in a folder of the media directory</i></p>
         <p>Media directory: <code>{this.state.mediaRoot}</code></p>
         <Form onSubmit={this.handleCheckFolder}>
           <div className="form-group row" style={{ marginBottom: '5px' }}>
-            <label className="col-sm-4 col-form-label">Folder name</label>
-            <div className="col-sm-5">
+            <label className="col-sm-3 col-form-label">Folder name</label>
+            <div className="col-sm-6">
               <Form.Control
                 type="text"
                 list="imagequality-folders"
@@ -113,11 +282,12 @@ class ImageQualityPage extends basePage {
               </datalist>
             </div>
             <div className="col-sm-3">
-              <Button type="submit">Check folder</Button>
+              <Button type="submit">Find images</Button>
             </div>
           </div>
         </Form>
-        {this.renderResults()}
+        {this.renderFoundImages()}
+        {this.renderAnalysis()}
       </div>
     );
   }

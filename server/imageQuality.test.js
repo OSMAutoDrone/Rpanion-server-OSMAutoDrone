@@ -59,4 +59,39 @@ describe('Image Quality Functions', function () {
       })
     })
   })
+
+  it('#analyse() runs the analysis script and keeps failing images with reasons', function (done) {
+    const iq = new ImageQualityManager(root)
+    // stand-in analysis script that follows the JSON-lines contract
+    iq.analysisScript = path.join(root, 'fake_analysis.py')
+    fs.writeFileSync(iq.analysisScript, [
+      'import json, sys',
+      'print(json.dumps({"type": "progress", "done": 1, "total": 2}))',
+      'print(json.dumps({"type": "image", "file": "a.jpg", "ok": True, "reasons": []}))',
+      'print(json.dumps({"type": "image", "file": "b.JPG", "ok": False, "reasons": ["Blurry"]}))',
+      'print(json.dumps({"type": "done"}))'
+    ].join('\n'))
+    iq.setStatusCallback((status) => {
+      if (status.running) return
+      const { results } = iq.getResults()
+      assert.equal(status.error, null)
+      assert.equal(results.length, 2)
+      assert.deepEqual(results.filter(r => !r.ok).map(r => [r.file, r.reasons, r.url]),
+        [['b.JPG', ['Blurry'], '/media/survey1/b.JPG']])
+      done()
+    })
+    iq.analyse('survey1', { requireGps: true }, (err) => {
+      assert.equal(err, null)
+      iq.analyse('survey1', {}, (err2) => assert.ok(err2)) // only one at a time
+    })
+  })
+
+  it('#analyse() rejects invalid folders', function (done) {
+    const iq = new ImageQualityManager(root)
+    iq.analyse('../outside', {}, (err) => {
+      assert.ok(err)
+      assert.equal(iq.getStatus().running, false)
+      done()
+    })
+  })
 })

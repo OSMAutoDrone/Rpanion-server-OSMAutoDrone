@@ -1,5 +1,7 @@
+const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const appRoot = require('app-root-path')
 const logpaths = require('./paths.js')
 
 const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.tif', '.tiff', '.dng']
@@ -11,6 +13,17 @@ const MAX_FOLDER_DEPTH = 4
 class ImageQualityManager {
   constructor (mediaRoot = logpaths.mediaDir) {
     this.mediaRoot = mediaRoot
+    // Analysis script: takes the folder as first argument and prints JSON
+    // lines (see the contract at the top of python/imagequality.py)
+    this.analysisScript = path.join(appRoot.toString(), 'python', 'imagequality.py')
+    this.proc = null
+    this.statusCallback = null
+    this.status = this.idleStatus()
+    this.results = []
+  }
+
+  idleStatus () {
+    return { running: false, folder: null, done: 0, total: 0, error: null, finishedAt: null }
   }
 
   // Folder name (relative to the media dir) -> absolute path, or null if invalid
@@ -98,6 +111,121 @@ class ImageQualityManager {
       }
       return callback(null, { folder: rel, path: absFolder, images })
     })
+  }
+
+  setStatusCallback (cb) {
+    this.statusCallback = cb
+  }
+
+  notify () {
+    if (this.statusCallback) this.statusCallback(this.getStatus())
+  }
+
+  getStatus () {
+    return { ...this.status }
+  }
+
+  // Latest analysis: { status, results: [{ file, ok, reasons, metrics, url }] }
+  getResults () {
+    return { status: this.getStatus(), results: this.results }
+  }
+
+  // options: { minSharpnessPct, darkMean, brightMean, clipPct, requireGps }
+  // callback(err) is called once the analysis has started, not when it ends.
+  analyse (folder, options, callback) {
+    if (this.proc) {
+      return callback(new Error('An analysis is already running'))
+    }
+    const absFolder = this.resolveFolder(folder)
+    if (!absFolder) {
+      return callback(new Error('Invalid folder name'))
+    }
+    if (!fs.existsSync(absFolder) || !fs.statSync(absFolder).isDirectory()) {
+      return callback(new Error('Folder not found in the media directory'))
+    }
+
+    const args = [this.analysisScript, absFolder]
+    const numeric = { minSharpnessPct: '--min-sharpness-pct', darkMean: '--dark-mean', brightMean: '--bright-mean', clipPct: '--clip-pct' }
+    for (const [key, flag] of Object.entries(numeric)) {
+      if (options[key] !== undefined && options[key] !== null && options[key] !== '') {
+        args.push(`${flag}=${Number(options[key])}`)
+      }
+    }
+    if (options.requireGps) args.push('--require-gps')
+
+    const rel = path.relative(this.mediaRoot, absFolder)
+    this.status = { ...this.idleStatus(), running: true, folder: rel }
+    this.results = []
+
+    const proc = spawn(logpaths.getPythonPath(), args)
+    this.proc = proc
+    let buffer = ''
+    let stderr = ''
+    proc.stdout.on('data', (data) => {
+      buffer += data.toString()
+      let idx
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).trim()
+        buffer = buffer.slice(idx + 1)
+        if (line) this.handleLine(line, rel)
+      }
+    })
+    proc.stderr.on('data', (data) => {
+      stderr = (stderr + data.toString()).slice(-2000)
+    })
+    proc.on('error', (err) => {
+      this.status.error = 'Could not run the analysis: ' + err.message
+    })
+    proc.on('close', (code, signal) => {
+      if (buffer.trim()) this.handleLine(buffer.trim(), rel)
+      this.proc = null
+      this.status.running = false
+      this.status.finishedAt = new Date().toISOString()
+      if (signal) {
+        this.status.error = 'Analysis cancelled'
+      } else if (code !== 0 && !this.status.error) {
+        this.status.error = 'Analysis failed' + (stderr ? ': ' + stderr.trim().split('\n').pop() : '')
+      }
+      console.log('Image quality analysis finished:', this.status)
+      this.notify()
+    })
+
+    console.log('Started image quality analysis of ' + absFolder)
+    this.notify()
+    return callback(null)
+  }
+
+  handleLine (line, rel) {
+    let msg
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      console.log('imagequality: ' + line)
+      return
+    }
+    if (msg.type === 'progress') {
+      this.status.done = msg.done
+      this.status.total = msg.total
+      this.notify()
+    } else if (msg.type === 'image') {
+      this.results.push({
+        file: msg.file,
+        ok: !!msg.ok,
+        reasons: Array.isArray(msg.reasons) ? msg.reasons : [],
+        metrics: msg.metrics || null,
+        url: '/media/' + [...rel.split(path.sep).filter(Boolean), ...String(msg.file).split(/[/\\]/)].map(encodeURIComponent).join('/')
+      })
+    } else if (msg.type === 'error') {
+      this.status.error = msg.message
+    }
+  }
+
+  cancel () {
+    if (this.proc) {
+      this.proc.kill('SIGTERM')
+      return true
+    }
+    return false
   }
 }
 

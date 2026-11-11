@@ -141,6 +141,7 @@ async function gracefulShutdown(signal, exitCode = 0) {
     }
 
     pppConnectionManager.quitting()
+    imageQuality.cancel()
     cloud.quitting()
     logConversion.quitting()
     console.log('All services stopped')
@@ -941,6 +942,36 @@ app.get('/api/imagequality/images', authenticateToken, [
   })
 })
 
+app.post('/api/imagequality/analyse', authenticateToken, [
+  check('folder').optional({ values: 'null' }).isString().isLength({ max: 255 }),
+  check('minSharpnessPct').optional().isFloat({ min: 0, max: 100 }),
+  check('darkMean').optional().isFloat({ min: 0, max: 255 }),
+  check('brightMean').optional().isFloat({ min: 0, max: 255 }),
+  check('clipPct').optional().isFloat({ min: 0, max: 100 }),
+  check('requireGps').optional().isBoolean()
+], (req, res) => {
+  const errors = validationResult(req)
+  if (!errors.isEmpty()) {
+    console.log('Bad POST vars in /api/imagequality/analyse', { message: JSON.stringify(errors.array()) })
+    return res.status(422).json({ error: 'Invalid quality settings' })
+  }
+  imageQuality.analyse(req.body.folder || '', req.body, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message })
+    }
+    res.json(imageQuality.getResults())
+  })
+})
+
+app.get('/api/imagequality/results', authenticateToken, (req, res) => {
+  res.json(imageQuality.getResults())
+})
+
+app.post('/api/imagequality/cancel', authenticateToken, (req, res) => {
+  imageQuality.cancel()
+  res.json(imageQuality.getResults())
+})
+
 app.post('/api/deletelogfiles', authenticateToken, [check('logtype').isIn(['tlog', 'binlog', 'kmzlog', 'media'])], (req, res) => {
   const errors = validationResult(req)
   if (!errors.isEmpty()) {
@@ -1189,6 +1220,11 @@ io.engine.use((req, res, next) => {
   } else {
     next()
   }
+})
+
+// push Image Quality analysis progress to the page as it happens
+imageQuality.setStatusCallback((status) => {
+  io.sockets.emit('ImageQualityStatus', status)
 })
 
 io.on('connection', function () {
