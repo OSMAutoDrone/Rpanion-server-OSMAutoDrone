@@ -942,13 +942,24 @@ app.get('/api/imagequality/images', authenticateToken, [
   })
 })
 
+app.get('/api/imagequality/defaults', authenticateToken, (req, res) => {
+  imageQuality.getDefaultThresholds((err, thresholds) => {
+    if (err) {
+      return res.status(500).json({ error: err.message })
+    }
+    res.json({ thresholds })
+  })
+})
+
 app.post('/api/imagequality/analyse', authenticateToken, [
   check('folder').optional({ values: 'null' }).isString().isLength({ max: 255 }),
-  check('minSharpnessPct').optional().isFloat({ min: 0, max: 100 }),
-  check('darkMean').optional().isFloat({ min: 0, max: 255 }),
-  check('brightMean').optional().isFloat({ min: 0, max: 255 }),
-  check('clipPct').optional().isFloat({ min: 0, max: 100 }),
-  check('requireGps').optional().isBoolean()
+  // thresholds overriding the image_analysis defaults - blank keeps the default
+  check('expLow').optional({ values: 'falsy' }).isFloat({ min: 0, max: 255 }),
+  check('expHigh').optional({ values: 'falsy' }).isFloat({ min: 0, max: 255 }),
+  check('blurVariance').optional({ values: 'falsy' }).isFloat({ min: 0, max: 1000000 }),
+  check('noiseSigma').optional({ values: 'falsy' }).isFloat({ min: 0, max: 255 }),
+  check('satLow').optional({ values: 'falsy' }).isFloat({ min: 0, max: 200 }),
+  check('satHigh').optional({ values: 'falsy' }).isFloat({ min: 0, max: 200 })
 ], (req, res) => {
   const errors = validationResult(req)
   if (!errors.isEmpty()) {

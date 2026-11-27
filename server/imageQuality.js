@@ -13,9 +13,11 @@ const MAX_FOLDER_DEPTH = 4
 class ImageQualityManager {
   constructor (mediaRoot = logpaths.mediaDir) {
     this.mediaRoot = mediaRoot
-    // Analysis script: takes the folder as first argument and prints JSON
-    // lines (see the contract at the top of python/imagequality.py)
-    this.analysisScript = path.join(appRoot.toString(), 'python', 'imagequality.py')
+    // Adapter around the OSMAutoDrone image_analysis pipeline (git submodule
+    // in python/image_analysis). Takes the folder as first argument and prints
+    // JSON lines (see the contract at the top of python/iqa_rpanion.py)
+    this.analysisScript = path.join(appRoot.toString(), 'python', 'iqa_rpanion.py')
+    this.defaultThresholds = null
     this.proc = null
     this.statusCallback = null
     this.status = this.idleStatus()
@@ -130,7 +132,37 @@ class ImageQualityManager {
     return { status: this.getStatus(), results: this.results }
   }
 
-  // options: { minSharpnessPct, darkMean, brightMean, clipPct, requireGps }
+  // Thresholds used by image_analysis when none are given (for the page's
+  // placeholders). callback(err, { expLow, expHigh, blurVariance, ... })
+  getDefaultThresholds (callback) {
+    if (this.defaultThresholds) {
+      return callback(null, this.defaultThresholds)
+    }
+    let out = ''
+    const proc = spawn(logpaths.getPythonPath(), [this.analysisScript, '--print-defaults'])
+    proc.stdout.on('data', (data) => { out += data.toString() })
+    proc.on('error', (err) => callback(err))
+    proc.on('close', () => {
+      for (const line of out.split('\n')) {
+        try {
+          const msg = JSON.parse(line)
+          if (msg.type === 'defaults') {
+            this.defaultThresholds = msg.thresholds
+            return callback(null, msg.thresholds)
+          }
+          if (msg.type === 'error') {
+            return callback(new Error(msg.message))
+          }
+        } catch {
+          // not JSON - ignore
+        }
+      }
+      return callback(new Error('Could not read the image_analysis thresholds'))
+    })
+  }
+
+  // options: thresholds overriding the image_analysis defaults (blank = default)
+  //   { expLow, expHigh, blurVariance, noiseSigma, satLow, satHigh }
   // callback(err) is called once the analysis has started, not when it ends.
   analyse (folder, options, callback) {
     if (this.proc) {
@@ -145,13 +177,19 @@ class ImageQualityManager {
     }
 
     const args = [this.analysisScript, absFolder]
-    const numeric = { minSharpnessPct: '--min-sharpness-pct', darkMean: '--dark-mean', brightMean: '--bright-mean', clipPct: '--clip-pct' }
+    const numeric = {
+      expLow: '--exp-low',
+      expHigh: '--exp-high',
+      blurVariance: '--blur-variance',
+      noiseSigma: '--noise-sigma',
+      satLow: '--sat-low',
+      satHigh: '--sat-high'
+    }
     for (const [key, flag] of Object.entries(numeric)) {
       if (options[key] !== undefined && options[key] !== null && options[key] !== '') {
         args.push(`${flag}=${Number(options[key])}`)
       }
     }
-    if (options.requireGps) args.push('--require-gps')
 
     const rel = path.relative(this.mediaRoot, absFolder)
     this.status = { ...this.idleStatus(), running: true, folder: rel, startedAt: new Date().toISOString() }

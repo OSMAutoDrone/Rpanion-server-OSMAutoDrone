@@ -1,0 +1,3 @@
+[submodule "python/image_analysis"]
+	path = python/image_analysis
+	url = https://github.com/OSMAutoDrone/image_analysis.git

@@ -9,13 +9,16 @@ import basePage from './basePage.jsx';
 
 import './css/styles.css';
 
-const DEFAULT_SETTINGS = {
-  minSharpnessPct: 50,
-  darkMean: 40,
-  brightMean: 215,
-  clipPct: 5,
-  requireGps: true
-}
+// Thresholds of the image_analysis pipeline. Blank = use its default
+// (fetched from the server and shown as the placeholder).
+const THRESHOLDS = [
+  { name: 'expLow', label: 'Min. mean luminance (0-255)', min: 0, max: 255 },
+  { name: 'expHigh', label: 'Max. mean luminance (0-255)', min: 0, max: 255 },
+  { name: 'blurVariance', label: 'Min. Laplacian variance (blur)', min: 0, max: 1000000 },
+  { name: 'noiseSigma', label: 'Max. noise sigma (grey levels)', min: 0, max: 255 },
+  { name: 'satLow', label: 'Min. mean chroma (saturation)', min: 0, max: 200 },
+  { name: 'satHigh', label: 'Max. mean chroma (saturation)', min: 0, max: 200 }
+]
 
 class ImageQualityPage extends basePage {
   constructor (props, useSocketIO = true) {
@@ -27,7 +30,8 @@ class ImageQualityPage extends basePage {
       folderName: '',   // what the user typed
       checkedFolder: null,
       images: null,     // null = not checked yet, [] = checked, no images
-      settings: { ...DEFAULT_SETTINGS },
+      settings: Object.fromEntries(THRESHOLDS.map(t => [t.name, ''])),
+      defaults: {},     // image_analysis default thresholds
       analysis: { running: false, folder: null, done: 0, total: 0, error: null, finishedAt: null },
       results: []
     }
@@ -51,6 +55,10 @@ class ImageQualityPage extends basePage {
       .then(response => response.json())
       .then(data => { this.setState({ mediaRoot: data.mediaRoot || '', folders: data.folders || [] }); this.loadDone() })
       .catch(() => this.loadDone())
+    fetch('/api/imagequality/defaults', { headers: { Authorization: `Bearer ${this.state.token}` } })
+      .then(response => response.json())
+      .then(data => { if (data.thresholds) this.setState({ defaults: data.thresholds }) })
+      .catch(() => {})
     // show the last analysis (or one still running) when coming back to the page
     this.fetchResults()
   }
@@ -76,8 +84,8 @@ class ImageQualityPage extends basePage {
   }
 
   handleSettingChange = (event) => {
-    const { name, type, checked, value } = event.target
-    this.setState({ settings: { ...this.state.settings, [name]: type === 'checkbox' ? checked : value } })
+    const { name, value } = event.target
+    this.setState({ settings: { ...this.state.settings, [name]: value } })
   }
 
   handleCheckFolder = (event) => {
@@ -101,7 +109,11 @@ class ImageQualityPage extends basePage {
   }
 
   handleAnalyse = () => {
-    const s = this.state.settings
+    const thresholds = {}
+    for (const t of THRESHOLDS) {
+      const v = String(this.state.settings[t.name]).trim()
+      if (v !== '') thresholds[t.name] = Number(v)  // blank = image_analysis default
+    }
     fetch('/api/imagequality/analyse', {
       method: 'POST',
       headers: {
@@ -111,11 +123,7 @@ class ImageQualityPage extends basePage {
       },
       body: JSON.stringify({
         folder: this.state.checkedFolder || '',
-        minSharpnessPct: Number(s.minSharpnessPct),
-        darkMean: Number(s.darkMean),
-        brightMean: Number(s.brightMean),
-        clipPct: Number(s.clipPct),
-        requireGps: s.requireGps
+        ...thresholds
       })
     })
       .then(async response => {
@@ -175,16 +183,8 @@ class ImageQualityPage extends basePage {
           <Accordion.Item eventKey="1">
             <Accordion.Header>Quality level</Accordion.Header>
             <Accordion.Body>
-              {this.renderSettingInput('minSharpnessPct', 'Min. sharpness (% of folder median)', 0, 100)}
-              {this.renderSettingInput('darkMean', 'Min. mean brightness (0-255)', 0, 255)}
-              {this.renderSettingInput('brightMean', 'Max. mean brightness (0-255)', 0, 255)}
-              {this.renderSettingInput('clipPct', 'Max. clipped black/white pixels (%)', 0, 100)}
-              <div className="form-group row" style={{ marginBottom: '5px' }}>
-                <label className="col-sm-7 col-form-label">Require GPS position in EXIF</label>
-                <div className="col-sm-5" style={{ paddingTop: '7px' }}>
-                  <Form.Check type="checkbox" name="requireGps" checked={this.state.settings.requireGps} onChange={this.handleSettingChange} />
-                </div>
-              </div>
+              <p><small className="text-muted">Analysis by <a href="https://github.com/OSMAutoDrone/image_analysis" target="_blank" rel="noreferrer">image_analysis</a> (exposure, blur, noise, saturation). Leave a field blank to use its default.</small></p>
+              {THRESHOLDS.map(t => this.renderSettingInput(t))}
             </Accordion.Body>
           </Accordion.Item>
         </Accordion>
@@ -196,12 +196,14 @@ class ImageQualityPage extends basePage {
     )
   }
 
-  renderSettingInput (name, label, min, max) {
+  renderSettingInput ({ name, label, min, max }) {
+    const def = this.state.defaults[name]
     return (
-      <div className="form-group row" style={{ marginBottom: '5px' }}>
+      <div key={name} className="form-group row" style={{ marginBottom: '5px' }}>
         <label className="col-sm-7 col-form-label">{label}</label>
         <div className="col-sm-5">
           <Form.Control type="number" name={name} min={min} max={max} step="any"
+            placeholder={def !== undefined ? `default ${def}` : 'default'}
             value={this.state.settings[name]} onChange={this.handleSettingChange} />
         </div>
       </div>

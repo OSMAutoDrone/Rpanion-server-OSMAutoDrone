@@ -80,7 +80,7 @@ describe('Image Quality Functions', function () {
         [['b.JPG', ['Blurry'], '/media/survey1/b.JPG']])
       done()
     })
-    iq.analyse('survey1', { requireGps: true }, (err) => {
+    iq.analyse('survey1', { blurVariance: 40, expLow: '' }, (err) => {
       assert.equal(err, null)
       iq.analyse('survey1', {}, (err2) => assert.ok(err2)) // only one at a time
     })
@@ -91,6 +91,18 @@ describe('Image Quality Functions', function () {
     iq.analyse('../outside', {}, (err) => {
       assert.ok(err)
       assert.equal(iq.getStatus().running, false)
+      done()
+    })
+  })
+
+  it('#getDefaultThresholds() reads the thresholds from the analysis script', function (done) {
+    const iq = new ImageQualityManager(root)
+    iq.analysisScript = path.join(root, 'fake_defaults.py')
+    fs.writeFileSync(iq.analysisScript,
+      'import json\nprint(json.dumps({"type": "defaults", "thresholds": {"expLow": 70, "blurVariance": 40}}))\n')
+    iq.getDefaultThresholds((err, thresholds) => {
+      assert.equal(err, null)
+      assert.deepEqual(thresholds, { expLow: 70, blurVariance: 40 })
       done()
     })
   })
