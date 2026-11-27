@@ -414,7 +414,8 @@ class videoStream {
       capabilities: { cv2: false, picamera2: false },
       selectedDevice: undefined,
       selectedCap: undefined,
-      stillMediaDestination: ''
+      stillMediaDestination: '',
+      stillFocusDistance: 5.0
     };
 
     const pythonPath = logpaths.getPythonPath();
@@ -431,13 +432,15 @@ class videoStream {
         const defaultDevice = cameraDevices.find(dev => dev.caps && dev.caps.length > 0);
         const defaultCap = defaultDevice?.caps[0];
         const stillMediaDestination = this.toRelativePath(this.stillSettings?.mediaDestination || '');
+        const stillFocusDistance = Number.isFinite(this.stillSettings?.focusDistance) ? this.stillSettings.focusDistance : 5.0;
 
         return callback(null, {
           devices: cameraDevices,
           capabilities: capabilities,
           selectedDevice: defaultDevice,
           selectedCap: defaultCap,
-          stillMediaDestination
+          stillMediaDestination,
+          stillFocusDistance
         });
       } catch (e) {
         return callback('Invalid JSON from get_camera_caps.py', defaultResponse);
@@ -717,6 +720,9 @@ class videoStream {
     if (this.stillSettings.device) args.push('--device=' + this.stillSettings.device);
     if (this.stillSettings.width) args.push('--width=' + this.stillSettings.width);
     if (this.stillSettings.height) args.push('--height=' + this.stillSettings.height);
+    // Manual focus distance in metres (sent as LensPosition). Check for a finite
+    // number rather than truthiness so 0 is passed. If unset, photovideo.py uses its default.
+    if (Number.isFinite(this.stillSettings.focusDistance)) args.push('--focus-distance=' + this.stillSettings.focusDistance);
     if (dest) {
       if (!this.ensureMediaDirectoryWritable(dest)) {
         return callback(new Error(`Media Destination is not writable: ${dest}`));

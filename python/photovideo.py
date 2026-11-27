@@ -6,6 +6,12 @@ import inspect
 import time, signal, os, sys, shutil, traceback
 import json
 
+# Manual focus distance in metres, passed straight to Picamera2 as the
+# "LensPosition" control. libcamera documents LensPosition in dioptres, but
+# testing on the Arducam module shows it behaves as a distance (5.0 ~ 5 m).
+# Overridden by the --focus-distance argument.
+FocusDist = 5.0
+
 def is_jetson():
     """Returns True if running on an NVIDIA Jetson device."""
     return os.path.exists("/etc/nv_tegra_release")
@@ -81,6 +87,11 @@ parser.add_argument("--format", dest="vidFormat",
                     )
 parser.add_argument("--rotation", metavar="DEG", type=int, choices=[0, 90, 180, 270],
                     dest="imageRotation", help="Image rotation", default=0)
+parser.add_argument("--focus-distance", metavar="M", type=float, dest="focusDistance",
+                    help=f"Manual focus distance in metres for Picamera2 photo mode "
+                         f"(sent as LensPosition). Default: {FocusDist}",
+                    default=FocusDist
+                    )
 parser.add_argument("-b", "--bitrate", metavar = "N",
                     type = int, dest="vidBitrate",
                     help="Video bitrate in bits per second. Default: 10000000",
@@ -96,6 +107,11 @@ args = parser.parse_args()
 mediaPath = args.mediaPath
 captureMode = args.captureMode
 minFreeSpace = args.minFreeSpace * 10**6
+
+# Link the --focus-distance parameter to FocusDist
+if args.focusDistance < 0:
+    parser.error(f"--focus-distance must be >= 0 (got {args.focusDistance})")
+FocusDist = args.focusDistance
 
 # Try importing piexif for geotagging, if photo mode was requested
 if captureMode == "photo":
@@ -264,11 +280,11 @@ else:
 if captureMode == "photo":
     if use_picamera:
         picam2_still = Picamera2()
-        config = picam2_still.create_still_configuration({"size":(args.vidWidth, args.vidHeight)}, transform=Transform(rotation=args.imageRotation))
+        config = picam2_still.create_still_configuration({"size":(args.vidWidth, args.vidHeight)}, transform=Transform(rotation=args.imageRotation), controls={"AfMode": 0, "LensPosition": FocusDist})
         picam2_still.configure(config)
         picam2_still.start()
         time.sleep(2)
-        print(f"Camera is ready in Picamera2 photo mode. Capturing {args.vidWidth}x{args.vidHeight}, {args.imageRotation}° rotation")
+        print(f"Camera is ready in Picamera2 photo mode. Capturing {args.vidWidth}x{args.vidHeight}, {args.imageRotation}° rotation, focus distance {FocusDist} m")
     elif is_jetson() and not is_usb_camera(args.captureDevicePath):
         v4l2_cam = cv2.VideoCapture(get_jetson_pipeline(args.captureDevicePath, args.vidWidth, args.vidHeight), cv2.CAP_GSTREAMER)
         if not v4l2_cam.isOpened():

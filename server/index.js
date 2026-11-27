@@ -1358,6 +1358,8 @@ app.post('/api/camera/start', authenticateToken, [
   check('stillDevice').if(check('cameraMode').equals('photo')).isString().notEmpty(),
   check('stillWidth').if(check('cameraMode').equals('photo')).isInt({ min: 1 }),
   check('stillHeight').if(check('cameraMode').equals('photo')).isInt({ min: 1 }),
+  // Manual focus distance in metres (sent to the camera as LensPosition)
+  check('stillFocusDistance').if(check('cameraMode').equals('photo')).optional({ checkFalsy: true }).isFloat({ min: 0, max: 1000 }),
   // Local recording toggle for streaming mode (optional, defaults to off)
   check('recordLocally').if(check('cameraMode').equals('streaming')).optional().isBoolean(),
   // Media destination for photo, video, and streaming (local recording) modes (optional, but validate if provided)
@@ -1471,6 +1473,7 @@ app.post('/api/camera/start', authenticateToken, [
       width: parseInt(req.body.stillWidth, 10),
       height: parseInt(req.body.stillHeight, 10),
       format: req.body.stillFormat,
+      focusDistance: Number.isFinite(parseFloat(req.body.stillFocusDistance)) ? parseFloat(req.body.stillFocusDistance) : 5.0,
       mediaDestination: safeMediaDestination
     };
   }

@@ -35,6 +35,7 @@ class VideoPage extends basePage {
       stillCapSelected: this.props.selectedStillCap || '',
       videoMediaDestination: this.props.videoMediaDestination || '',
       stillMediaDestination: this.props.stillMediaDestination || '',
+      stillFocusDistance: 5.0, // Manual focus distance in metres (sent as LensPosition)
       recordLocally: false,
 
       // Global state
@@ -171,6 +172,7 @@ class VideoPage extends basePage {
 
           videoMediaDestination: activeResolved.mediaDestination,
           stillMediaDestination: stillData.stillMediaDestination || '',
+          stillFocusDistance: Number.isFinite(stillData.stillFocusDistance) ? stillData.stillFocusDistance : 5.0,
           customRTSPSource: videoData.customRTSPSource || '',
           recordLocally: activeResolved.recordLocally
         });
@@ -491,6 +493,11 @@ componentWillUnmount() {
     }
   }
 
+  handleStillFocusDistanceChange = (event) => {
+    // Keep the raw text while typing (e.g. "0." or ""); it's parsed on start
+    this.setState({ stillFocusDistance: event.target.value });
+  }
+
   handleRecordLocallyChange = () => {
     this.setState({ recordLocally: !this.state.recordLocally });
   }
@@ -627,12 +634,18 @@ componentWillUnmount() {
         const capObj = stillCaps.find(c => this.getStillCapValue(c) === stillCapSelected);
         if (!capObj) throw new Error("Photo resolution not valid.");
 
+        const focusDistance = parseFloat(this.state.stillFocusDistance);
+        if (!Number.isFinite(focusDistance) || focusDistance < 0 || focusDistance > 1000) {
+          throw new Error("Focus distance must be a number between 0 and 1000 m.");
+        }
+
         body = {
           ...body,
           stillDevice: stillDeviceSelected,
           stillWidth: capObj.width,
           stillHeight: capObj.height,
           stillFormat: capObj.format,
+          stillFocusDistance: focusDistance,
           mediaDestination: this.state.stillMediaDestination
         };
       }
@@ -1036,6 +1049,21 @@ renderContent() {
                     <Form.Select disabled={active} onChange={this.handleStillCapChange} value={this.state.stillCapSelected}>
                       {this.state.stillCaps.map((c, i) => <option key={i} value={this.getStillCapValue(c)}>{c.width}x{c.height} ({c.format})</option>)}
                     </Form.Select>
+                  </div>
+                </div>
+                <div className="form-group row" style={{ marginBottom: '5px' }}>
+                  <label className="col-sm-4 col-form-label">Focus distance (m)</label>
+                  <div className="col-sm-8">
+                    <Form.Control
+                      disabled={active}
+                      type="number"
+                      min="0"
+                      max="1000"
+                      step="0.1"
+                      onChange={this.handleStillFocusDistanceChange}
+                      value={this.state.stillFocusDistance}
+                    />
+                    <Form.Text muted>CSI (Picamera2) cameras with adjustable lens position only. View manufacturer integration of lens position parameter for the proper value.</Form.Text>
                   </div>
                 </div>
                 <div className="form-group row" style={{ marginBottom: '5px' }}>
